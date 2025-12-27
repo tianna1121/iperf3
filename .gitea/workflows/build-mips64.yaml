@@ -1,0 +1,76 @@
+name: Build iperf3 for MIPS64
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      TZ: Asia/Shanghai
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y gcc-mips64el-linux-gnuabi64 make git file curl tzdata autoconf automake libtool
+          ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+          echo "=== Toolchain version ==="
+          mips64el-linux-gnuabi64-gcc --version
+
+      - name: Clone repository
+        run: |
+          git clone --depth 1 http://gitea:3000/${{ github.repository }}.git .
+          ls -la
+
+      - name: Build iperf3 for MIPS64 (static)
+        run: |
+          echo "=== Building iperf3 for MIPS64 ==="
+
+          ./configure \
+            --host=mips64el-linux-gnuabi64 \
+            --enable-static-bin \
+            --disable-shared \
+            --without-openssl \
+            --without-sctp \
+            CC=mips64el-linux-gnuabi64-gcc \
+            CFLAGS="-O2 -static" \
+            LDFLAGS="-static"
+
+          make -j$(nproc)
+
+          echo "✓ iperf3 built successfully"
+          file src/iperf3
+          ls -lh src/iperf3
+
+      - name: Upload to Artifact Repository
+        env:
+          PLATFORM_URL: ${{ secrets.PLATFORM_URL }}
+          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+        run: |
+          if [ -z "$PLATFORM_URL" ] || [ -z "$PLATFORM_TOKEN" ]; then
+            echo "Warning: PLATFORM_URL or PLATFORM_TOKEN not set, skipping upload"
+            exit 0
+          fi
+
+          VERSION="3.17.1.$(date +%Y%m%d%H%M%S)"
+
+          curl -X POST "${PLATFORM_URL}/api/v1/artifacts/" \
+            -H "Authorization: Bearer ${PLATFORM_TOKEN}" \
+            -F "name=iperf3-mips64" \
+            -F "description=iperf3 - Network bandwidth measurement tool (MIPS64 static ELF)" \
+            -F "version=${VERSION}" \
+            -F "git_commit=${{ github.sha }}" \
+            -F "git_branch=${{ github.ref_name }}" \
+            -F "git_repo=${{ github.repository }}" \
+            -F "build_config=mips64el-linux-gnuabi64-gcc -O2 -static" \
+            -F "compiler_version=gcc-mips64el-linux-gnuabi64" \
+            -F "workflow_name=${{ github.workflow }}" \
+            -F "workflow_run_id=${{ github.run_number }}" \
+            -F "file=@src/iperf3"
+
+          echo "Upload complete!"
